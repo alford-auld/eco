@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ecoregion Route Explorer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; display: flex; height: 100vh; color: #1a1a1a; }
+
+  #sidebar {
+    width: 360px; min-width: 360px; display: flex; flex-direction: column;
+    background: #fafafa; border-right: 1px solid #e0e0e0; overflow: hidden;
+  }
+  #sidebar-header { padding: 20px; background: #2d5a27; color: white; }
+  #sidebar-header h1 { font-size: 18px; margin-bottom: 4px; }
+  #sidebar-header p { font-size: 12px; opacity: 0.8; }
+
+  #input-section { padding: 16px; border-bottom: 1px solid #e0e0e0; }
+  .input-group { margin-bottom: 10px; }
+  .input-group label { display: block; font-size: 12px; font-weight: 600; color: #555; margin-bottom: 4px; }
+  .input-group input {
+    width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px;
+    font-size: 14px; outline: none; transition: border-color 0.2s;
+  }
+  .input-group input:focus { border-color: #2d5a27; }
+  .divider { text-align: center; color: #999; font-size: 12px; margin: 8px 0; }
+  #btn-explore {
+    width: 100%; padding: 10px; background: #2d5a27; color: white; border: none;
+    border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer;
+    transition: background 0.2s;
+  }
+  #btn-explore:hover { background: #3a7a33; }
+  #btn-explore:disabled { background: #999; cursor: not-allowed; }
+
+  #error-msg { padding: 8px 16px; background: #fdecea; color: #b71c1c; font-size: 13px; display: none; }
+
+  #route-summary { padding: 12px 16px; background: #e8f5e9; font-size: 13px; display: none; border-bottom: 1px solid #c8e6c9; }
+  #route-summary strong { color: #2d5a27; }
+
+  #results { flex: 1; overflow-y: auto; padding: 8px 0; }
+  .eco-card {
+    padding: 10px 16px; border-left: 4px solid #ccc; margin: 4px 12px;
+    border-radius: 0 6px 6px 0; background: white; cursor: pointer;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .eco-card:hover { background: #f0f7f0; box-shadow: 0 1px 4px rgba(0,0,0,0.1); }
+  .eco-card.active { background: #e8f5e9; box-shadow: 0 1px 6px rgba(0,0,0,0.15); }
+  .eco-card .order { font-size: 11px; color: #999; }
+  .eco-card .name { font-size: 14px; font-weight: 600; margin: 2px 0; }
+  .eco-card .meta { font-size: 12px; color: #666; }
+
+  .pick-hint {
+    padding: 8px 16px; background: #fff3e0; color: #e65100; font-size: 13px;
+    font-weight: 600; display: none; border-bottom: 1px solid #ffe0b2; text-align: center;
+  }
+  .input-group input.has-pin { background: #f0f7f0; }
+  .pin-btn {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    background: none; border: 1px solid #ccc; border-radius: 4px; cursor: pointer;
+    font-size: 16px; padding: 2px 6px; color: #555; transition: all 0.2s;
+  }
+  .pin-btn:hover { border-color: #2d5a27; color: #2d5a27; }
+  .pin-btn.active { background: #2d5a27; color: white; border-color: #2d5a27; }
+  .input-wrap { position: relative; }
+
+  #loading {
+    display: none; padding: 40px; text-align: center; color: #666;
+  }
+  .spinner {
+    width: 32px; height: 32px; border: 3px solid #e0e0e0; border-top-color: #2d5a27;
+    border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 12px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #map { flex: 1; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h1>Ecoregion Route Explorer</h1>
+    <p>Discover which ecoregions a route passes through</p>
+  </div>
+
+  <div id="input-section">
+    <div class="input-group">
+      <label>Google Maps URL</label>
+      <input type="text" id="input-url" placeholder="https://www.google.com/maps/dir/Berlin/Rome/">
+    </div>
+    <div class="divider">&mdash; or &mdash;</div>
+    <div class="input-group">
+      <label>Origin</label>
+      <div class="input-wrap">
+        <input type="text" id="input-origin" placeholder="Berlin or click map">
+        <button class="pin-btn" id="pin-origin" title="Pick on map">&#x1f4cd;</button>
+      </div>
+    </div>
+    <div class="input-group">
+      <label>Destination</label>
+      <div class="input-wrap">
+        <input type="text" id="input-destination" placeholder="Rome or click map">
+        <button class="pin-btn" id="pin-dest" title="Pick on map">&#x1f4cd;</button>
+      </div>
+    </div>
+    <button id="btn-explore">Explore Route</button>
+  </div>
+
+  <div id="pick-hint" class="pick-hint">Click on the map to set the point</div>
+  <div id="error-msg"></div>
+  <div id="route-summary"></div>
+
+  <div id="loading">
+    <div class="spinner"></div>
+    <div>Geocoding, routing, and intersecting...</div>
+  </div>
+
+  <div id="results"></div>
+</div>
+
+<div id="map"></div>
+
+<script>
+const map = L.map('map').setView([30, 0], 3);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap contributors',
+  maxZoom: 18
+}).addTo(map);
+
+let routeLayers = L.layerGroup().addTo(map);
+let pickMarkers = L.layerGroup().addTo(map);
+let segmentPolylines = [];
+let pickTarget = null; // 'origin' | 'dest' | null
+
+const btn = document.getElementById('btn-explore');
+const inputUrl = document.getElementById('input-url');
+const inputOrigin = document.getElementById('input-origin');
+const inputDest = document.getElementById('input-destination');
+const pinOrigin = document.getElementById('pin-origin');
+const pinDest = document.getElementById('pin-dest');
+const pickHint = document.getElementById('pick-hint');
+const errorMsg = document.getElementById('error-msg');
+const routeSummary = document.getElementById('route-summary');
+const results = document.getElementById('results');
+const loading = document.getElementById('loading');
+
+btn.addEventListener('click', fetchRoute);
+document.querySelectorAll('#input-section input').forEach(input => {
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') fetchRoute(); });
+});
+
+pinOrigin.addEventListener('click', () => togglePick('origin'));
+pinDest.addEventListener('click', () => togglePick('dest'));
+
+function togglePick(target) {
+  if (pickTarget === target) {
+    pickTarget = null;
+    pinOrigin.classList.remove('active');
+    pinDest.classList.remove('active');
+    pickHint.style.display = 'none';
+    map.getContainer().style.cursor = '';
+  } else {
+    pickTarget = target;
+    pinOrigin.classList.toggle('active', target === 'origin');
+    pinDest.classList.toggle('active', target === 'dest');
+    pickHint.textContent = `Click on the map to set ${target === 'origin' ? 'origin' : 'destination'}`;
+    pickHint.style.display = 'block';
+    map.getContainer().style.cursor = 'crosshair';
+  }
+}
+
+map.on('click', function(e) {
+  if (!pickTarget) return;
+  const lat = e.latlng.lat.toFixed(5);
+  const lon = e.latlng.lng.toFixed(5);
+  const coordStr = `${lat}, ${lon}`;
+  const input = pickTarget === 'origin' ? inputOrigin : inputDest;
+  input.value = coordStr;
+  input.classList.add('has-pin');
+
+  const tag = pickTarget === 'origin' ? 'A' : 'B';
+  const color = pickTarget === 'origin' ? '#2d5a27' : '#b71c1c';
+  const icon = L.divIcon({ className: '', html: `<div style="background:${color};color:white;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:12px;border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${tag}</div>` });
+
+  pickMarkers.eachLayer(l => { if (l._pickTag === tag) pickMarkers.removeLayer(l); });
+  const marker = L.marker(e.latlng, { icon });
+  marker._pickTag = tag;
+  marker.addTo(pickMarkers);
+
+  if (pickTarget === 'origin' && !inputDest.value.trim()) {
+    togglePick('dest');
+  } else {
+    togglePick(pickTarget);
+  }
+});
+
+async function fetchRoute() {
+  const url = inputUrl.value.trim();
+  const origin = inputOrigin.value.trim();
+  const dest = inputDest.value.trim();
+
+  if (!url && (!origin || !dest)) {
+    showError('Enter a Google Maps URL, or both origin and destination.');
+    return;
+  }
+
+  btn.disabled = true;
+  errorMsg.style.display = 'none';
+  routeSummary.style.display = 'none';
+  results.innerHTML = '';
+  loading.style.display = 'block';
+  routeLayers.clearLayers();
+  pickMarkers.clearLayers();
+  segmentPolylines = [];
+
+  const params = new URLSearchParams();
+  if (url) {
+    params.set('url', url);
+  } else {
+    params.set('origin', origin);
+    params.set('destination', dest);
+  }
+
+  try {
+    const resp = await fetch('/api/route?' + params.toString());
+    const data = await resp.json();
+    if (!resp.ok) {
+      showError(data.detail || 'Request failed');
+      return;
+    }
+    renderRoute(data);
+  } catch (e) {
+    showError('Network error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    loading.style.display = 'none';
+  }
+}
+
+function showError(msg) {
+  errorMsg.textContent = msg;
+  errorMsg.style.display = 'block';
+}
+
+function renderRoute(data) {
+  routeSummary.innerHTML = `
+    <strong>${data.route_distance_km} km</strong> &middot;
+    <strong>${data.route_duration_hours} h</strong> &middot;
+    <strong>${data.ecoregions.length}</strong> ecoregion${data.ecoregions.length !== 1 ? 's' : ''}
+  `;
+  routeSummary.style.display = 'block';
+
+  const allCoords = [];
+
+  data.segments.forEach((seg, i) => {
+    const latlngs = seg.coordinates.map(c => [c[1], c[0]]);
+    allCoords.push(...latlngs);
+
+    const polyline = L.polyline(latlngs, {
+      color: seg.color, weight: 5, opacity: 0.85
+    }).addTo(routeLayers);
+
+    polyline.bindPopup(`<b>${seg.eco_name}</b><br>${seg.biome}<br>${seg.realm}`);
+    polyline._ecoName = seg.eco_name;
+    segmentPolylines.push(polyline);
+  });
+
+  const originIcon = L.divIcon({ className: '', html: '<div style="background:#2d5a27;color:white;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:14px;border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.3);">A</div>' });
+  const destIcon = L.divIcon({ className: '', html: '<div style="background:#b71c1c;color:white;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:14px;border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.3);">B</div>' });
+
+  L.marker([data.origin.lat, data.origin.lon], { icon: originIcon })
+    .bindPopup(`<b>Origin:</b> ${data.origin.name}`)
+    .addTo(routeLayers);
+  L.marker([data.destination.lat, data.destination.lon], { icon: destIcon })
+    .bindPopup(`<b>Destination:</b> ${data.destination.name}`)
+    .addTo(routeLayers);
+
+  if (allCoords.length) {
+    map.fitBounds(L.latLngBounds(allCoords).pad(0.1));
+  }
+
+  data.ecoregions.forEach((eco, i) => {
+    const card = document.createElement('div');
+    card.className = 'eco-card';
+    card.style.borderLeftColor = eco.color;
+    card.innerHTML = `
+      <div class="order">#${eco.order}</div>
+      <div class="name">${eco.eco_name}</div>
+      <div class="meta">${eco.biome} &middot; ${eco.realm}</div>
+    `;
+
+    card.addEventListener('mouseenter', () => highlightSegments(eco.eco_name, true));
+    card.addEventListener('mouseleave', () => highlightSegments(eco.eco_name, false));
+    card.addEventListener('click', () => zoomToSegments(eco.eco_name));
+
+    results.appendChild(card);
+  });
+}
+
+function highlightSegments(ecoName, on) {
+  segmentPolylines.forEach(pl => {
+    if (pl._ecoName === ecoName) {
+      pl.setStyle({ weight: on ? 8 : 5, opacity: on ? 1 : 0.85 });
+      if (on) pl.bringToFront();
+    } else {
+      pl.setStyle({ opacity: on ? 0.3 : 0.85 });
+    }
+  });
+}
+
+function zoomToSegments(ecoName) {
+  const bounds = L.latLngBounds([]);
+  segmentPolylines.forEach(pl => {
+    if (pl._ecoName === ecoName) bounds.extend(pl.getBounds());
+  });
+  if (bounds.isValid()) map.fitBounds(bounds.pad(0.2));
+}
+</script>
+
+</body>
+</html>

@@ -12,4 +12,7 @@ dependencies = [
     "requests>=2.34.0",
     "scipy>=1.17.1",
     "shapely>=2.1.2",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
+    "httpx>=0.28.0",
 ]
