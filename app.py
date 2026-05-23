@@ -229,5 +229,34 @@ async def route(
     }
 
 
+WIKI_API = "https://en.wikipedia.org/api/rest_v1/page/summary"
+
+WIKI_TITLE_OVERRIDES = {
+    "Espinal": "Argentine_Espinal",
+}
+
+
+@app.get("/api/ecoregion/{name}")
+async def ecoregion_info(name: str):
+    wiki_title = WIKI_TITLE_OVERRIDES.get(name, name).replace(" ", "_")
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(
+            f"{WIKI_API}/{wiki_title}",
+            headers={"User-Agent": "EcoRouteApp/1.0 (local use)"},
+            follow_redirects=True,
+            timeout=10.0,
+        )
+    if resp.status_code != 200:
+        raise HTTPException(404, f"No Wikipedia article found for '{name}'")
+    data = resp.json()
+    return {
+        "title": data.get("title", name),
+        "summary": data.get("extract", ""),
+        "thumbnail": data.get("thumbnail", {}).get("source"),
+        "image": data.get("originalimage", {}).get("source"),
+        "wiki_url": data.get("content_urls", {}).get("desktop", {}).get("page"),
+    }
+
+
 if __name__ == "__main__":
     uvicorn.run("app:app", host="127.0.0.1", port=8000, reload=True)

@@ -66,6 +66,51 @@
   .pin-btn.active { background: #2d5a27; color: white; border-color: #2d5a27; }
   .input-wrap { position: relative; }
 
+  #modal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+    z-index: 1000; align-items: center; justify-content: center;
+  }
+  #modal-overlay.visible { display: flex; }
+  #modal {
+    background: white; border-radius: 12px; max-width: 520px; width: 90%;
+    max-height: 85vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+    position: relative;
+  }
+  #modal-close {
+    position: absolute; top: 10px; right: 14px; background: rgba(0,0,0,0.4);
+    border: none; color: white; font-size: 20px; cursor: pointer; z-index: 1;
+    width: 32px; height: 32px; border-radius: 50%; display: flex;
+    align-items: center; justify-content: center; transition: background 0.2s;
+  }
+  #modal-close:hover { background: rgba(0,0,0,0.7); }
+  #modal-image {
+    width: 100%; height: 220px; object-fit: cover; border-radius: 12px 12px 0 0;
+    display: none; background: #e0e0e0;
+  }
+  #modal-body { padding: 20px; }
+  #modal-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+  #modal-meta { font-size: 13px; color: #666; margin-bottom: 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+  #modal-meta span {
+    background: #f0f0f0; padding: 2px 8px; border-radius: 4px;
+  }
+  #modal-summary { font-size: 14px; line-height: 1.6; color: #333; margin-bottom: 16px; }
+  #modal-wiki {
+    display: inline-block; padding: 8px 16px; background: #2d5a27; color: white;
+    text-decoration: none; border-radius: 6px; font-size: 13px; font-weight: 600;
+    transition: background 0.2s;
+  }
+  #modal-wiki:hover { background: #3a7a33; }
+  #modal-loading { padding: 40px; text-align: center; color: #999; }
+  #modal-loading .spinner { margin: 0 auto 12px; }
+  #modal-color-bar { height: 4px; border-radius: 0; }
+
+  #results-controls {
+    padding: 8px 16px; border-bottom: 1px solid #e0e0e0; display: none;
+    font-size: 13px; color: #555;
+  }
+  #results-controls label { cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  #results-controls input[type="checkbox"] { accent-color: #2d5a27; }
+
   #loading {
     display: none; padding: 40px; text-align: center; color: #666;
   }
@@ -113,6 +158,10 @@
   <div id="error-msg"></div>
   <div id="route-summary"></div>
 
+  <div id="results-controls">
+    <label><input type="checkbox" id="dedup-toggle"> Show unique ecoregions only</label>
+  </div>
+
   <div id="loading">
     <div class="spinner"></div>
     <div>Geocoding, routing, and intersecting...</div>
@@ -122,6 +171,23 @@
 </div>
 
 <div id="map"></div>
+
+<div id="modal-overlay">
+  <div id="modal">
+    <button id="modal-close">&times;</button>
+    <img id="modal-image" alt="">
+    <div id="modal-color-bar"></div>
+    <div id="modal-body">
+      <div id="modal-loading"><div class="spinner"></div>Loading...</div>
+      <div id="modal-content" style="display:none;">
+        <div id="modal-title"></div>
+        <div id="modal-meta"></div>
+        <p id="modal-summary"></p>
+        <a id="modal-wiki" href="#" target="_blank" rel="noopener">Read more on Wikipedia</a>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 const map = L.map('map').setView([30, 0], 3);
@@ -134,6 +200,8 @@ let routeLayers = L.layerGroup().addTo(map);
 let pickMarkers = L.layerGroup().addTo(map);
 let segmentPolylines = [];
 let pickTarget = null; // 'origin' | 'dest' | null
+let lastEcoregions = []; // stored for re-rendering on toggle
+let lastRouteSummary = {};
 
 const btn = document.getElementById('btn-explore');
 const inputUrl = document.getElementById('input-url');
@@ -145,9 +213,12 @@ const pickHint = document.getElementById('pick-hint');
 const errorMsg = document.getElementById('error-msg');
 const routeSummary = document.getElementById('route-summary');
 const results = document.getElementById('results');
+const resultsControls = document.getElementById('results-controls');
+const dedupToggle = document.getElementById('dedup-toggle');
 const loading = document.getElementById('loading');
 
 btn.addEventListener('click', fetchRoute);
+dedupToggle.addEventListener('change', () => renderEcoregionList(lastEcoregions));
 document.querySelectorAll('#input-section input').forEach(input => {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') fetchRoute(); });
 });
@@ -246,11 +317,7 @@ function showError(msg) {
 }
 
 function renderRoute(data) {
-  routeSummary.innerHTML = `
-    <strong>${data.route_distance_km} km</strong> &middot;
-    <strong>${data.route_duration_hours} h</strong> &middot;
-    <strong>${data.ecoregions.length}</strong> ecoregion${data.ecoregions.length !== 1 ? 's' : ''}
-  `;
+  lastRouteSummary = { km: data.route_distance_km, hours: data.route_duration_hours };
   routeSummary.style.display = 'block';
 
   const allCoords = [];
@@ -282,7 +349,30 @@ function renderRoute(data) {
     map.fitBounds(L.latLngBounds(allCoords).pad(0.1));
   }
 
-  data.ecoregions.forEach((eco, i) => {
+  lastEcoregions = data.ecoregions;
+  resultsControls.style.display = 'block';
+  renderEcoregionList(data.ecoregions);
+}
+
+function renderEcoregionList(ecoregions) {
+  results.innerHTML = '';
+  let list = ecoregions;
+  if (dedupToggle.checked) {
+    const seen = new Set();
+    list = ecoregions.filter(eco => {
+      if (seen.has(eco.eco_name)) return false;
+      seen.add(eco.eco_name);
+      return true;
+    });
+  }
+
+  routeSummary.innerHTML = `
+    <strong>${lastRouteSummary.km} km</strong> &middot;
+    <strong>${lastRouteSummary.hours} h</strong> &middot;
+    <strong>${list.length}</strong> ecoregion${list.length !== 1 ? 's' : ''}
+  `;
+
+  list.forEach((eco) => {
     const card = document.createElement('div');
     card.className = 'eco-card';
     card.style.borderLeftColor = eco.color;
@@ -294,7 +384,7 @@ function renderRoute(data) {
 
     card.addEventListener('mouseenter', () => highlightSegments(eco.eco_name, true));
     card.addEventListener('mouseleave', () => highlightSegments(eco.eco_name, false));
-    card.addEventListener('click', () => zoomToSegments(eco.eco_name));
+    card.addEventListener('click', () => openEcoModal(eco));
 
     results.appendChild(card);
   });
@@ -317,6 +407,60 @@ function zoomToSegments(ecoName) {
     if (pl._ecoName === ecoName) bounds.extend(pl.getBounds());
   });
   if (bounds.isValid()) map.fitBounds(bounds.pad(0.2));
+}
+
+const modalOverlay = document.getElementById('modal-overlay');
+const modalImage = document.getElementById('modal-image');
+const modalColorBar = document.getElementById('modal-color-bar');
+const modalTitle = document.getElementById('modal-title');
+const modalMeta = document.getElementById('modal-meta');
+const modalSummary = document.getElementById('modal-summary');
+const modalWiki = document.getElementById('modal-wiki');
+const modalLoading = document.getElementById('modal-loading');
+const modalContent = document.getElementById('modal-content');
+
+document.getElementById('modal-close').addEventListener('click', closeModal);
+modalOverlay.addEventListener('click', e => { if (e.target === modalOverlay) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function closeModal() {
+  modalOverlay.classList.remove('visible');
+}
+
+async function openEcoModal(eco) {
+  zoomToSegments(eco.eco_name);
+
+  modalImage.style.display = 'none';
+  modalLoading.style.display = 'block';
+  modalContent.style.display = 'none';
+  modalColorBar.style.background = eco.color;
+  modalOverlay.classList.add('visible');
+
+  try {
+    const resp = await fetch(`/api/ecoregion/${encodeURIComponent(eco.eco_name)}`);
+    if (!resp.ok) throw new Error('not found');
+    const data = await resp.json();
+
+    if (data.thumbnail) {
+      modalImage.src = data.image || data.thumbnail;
+      modalImage.alt = data.title;
+      modalImage.style.display = 'block';
+    }
+
+    modalTitle.textContent = data.title;
+    modalMeta.innerHTML = `<span>${eco.biome}</span><span>${eco.realm}</span>`;
+    modalSummary.textContent = data.summary;
+    modalWiki.href = data.wiki_url || '#';
+    modalWiki.style.display = data.wiki_url ? 'inline-block' : 'none';
+  } catch {
+    modalTitle.textContent = eco.eco_name;
+    modalMeta.innerHTML = `<span>${eco.biome}</span><span>${eco.realm}</span>`;
+    modalSummary.textContent = 'No additional information available.';
+    modalWiki.style.display = 'none';
+  }
+
+  modalLoading.style.display = 'none';
+  modalContent.style.display = 'block';
 }
 </script>
 
