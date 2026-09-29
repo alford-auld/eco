@@ -1,4 +1,4 @@
-# eco
+# vibe-eco-regions
 
 Ecoregion analysis and exploration tools built on the [WWF Ecoregions 2017](https://ecoregions.appspot.com/) dataset.
 
